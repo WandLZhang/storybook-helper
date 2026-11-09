@@ -114,8 +114,9 @@ export function Reader({
           const moved = Math.abs(info.offset.x) > 24 || Math.abs(info.velocity.x) > 250
           if (moved) go(i + (startedRight.current ? 1 : -1))
         }}
-        // A tap follows the same rule as a swipe: left half back, right half forward. Anything that
-        // moved is a swipe or a scroll and is left to the drag above or to the browser.
+        // A tap on blank space follows the same rule as a swipe: left half back, right half forward.
+        // A tap on a character is the dictionary's (TappableText marks each one with data-idx).
+        // Anything that moved is a swipe or a scroll and is left to the drag above or the browser.
         onPointerDown={(e) => {
           down.current = { x: e.clientX, y: e.clientY }
         }}
@@ -127,6 +128,7 @@ export function Reader({
           down.current = null
           if (consumed.current || !d) return
           if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > TAP_SLOP_PX) return
+          if ((e.target as Element).closest('[data-idx]')) return
           go(i + (e.clientX < window.innerWidth / 2 ? -1 : 1))
         }}
       >

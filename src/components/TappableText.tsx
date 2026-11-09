@@ -1,20 +1,15 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { TONE_COLORS, isCjk, lookupAt } from '../services/dict'
 import type { Lookup } from '../services/dict'
 
-/** Hold this long on a character to look it up. A plain tap belongs to page turning. */
-const LONG_PRESS_MS = 400
-/** A finger that drifts further than this is swiping or scrolling, not holding. */
-const MOVE_TOLERANCE_PX = 10
-
 /**
- * Renders the page text with every character long-pressable, and pops the word's reading and gloss.
+ * Renders the page text with every character tappable, and pops the word's reading and gloss.
  *
- * Long-press rather than tap: a tap on the left or right half of the page turns it, and the text is
- * sized to fill the page, so almost every tap lands on a character. `onConsume` tells the reader that
- * this touch was spent on the dictionary, so lifting the finger doesn't also turn the page. While a
- * definition is showing, the next touch anywhere just closes it.
+ * A tap on a character looks it up; a tap on blank space turns the page (the reader skips any touch
+ * that lands on a `[data-idx]` character). While a definition is showing, a tap on another character
+ * switches to it, and a tap on blank space only closes it: `onConsume` tells the reader that touch
+ * was spent, so it doesn't also turn the page.
  *
  * One <span> per character rather than caret hit-testing: at this font size a character is a big
  * target, and per-character spans mean no dead zones between them. That was the fix in
@@ -31,10 +26,9 @@ export function TappableText({
 }) {
   const [hit, setHit] = useState<{ lk: Lookup; x: number; y: number } | null>(null)
   const [busy, setBusy] = useState(false)
-  const press = useRef<{ timer: number; x: number; y: number } | null>(null)
 
-  async function lookUp(el: HTMLElement, flatIndex: number) {
-    const rect = el.getBoundingClientRect()
+  async function tap(e: React.MouseEvent, flatIndex: number) {
+    const rect = (e.target as HTMLElement).getBoundingClientRect()
     setBusy(true)
     try {
       const lk = await lookupAt(text, flatIndex)
@@ -44,46 +38,19 @@ export function TappableText({
     }
   }
 
-  function cancelPress() {
-    if (press.current) window.clearTimeout(press.current.timer)
-    press.current = null
-  }
-
-  function onPointerDown(e: React.PointerEvent) {
-    const el = (e.target as HTMLElement).closest<HTMLElement>('[data-idx]')
-    if (!el) return
-    cancelPress()
-    const idx = Number(el.dataset.idx)
-    press.current = {
-      x: e.clientX,
-      y: e.clientY,
-      timer: window.setTimeout(() => {
-        press.current = null
-        onConsume?.()
-        if (navigator.vibrate) navigator.vibrate(12)
-        lookUp(el, idx)
-      }, LONG_PRESS_MS),
-    }
-  }
-
-  function onPointerMove(e: React.PointerEvent) {
-    const p = press.current
-    if (p && Math.hypot(e.clientX - p.x, e.clientY - p.y) > MOVE_TOLERANCE_PX) cancelPress()
-  }
-
-  // Any touch while a definition is showing closes it and does nothing else. Capture phase, so it
+  // While a definition is showing, a touch on blank space closes it and does nothing else. A touch
+  // on a character is left alone, so its click swaps in the new definition. Capture phase, so this
   // runs before the reader sees the touch.
   useEffect(() => {
     if (!hit) return
-    const close = () => {
+    const close = (e: PointerEvent) => {
+      if ((e.target as Element | null)?.closest?.('[data-idx]')) return
       setHit(null)
       onConsume?.()
     }
     window.addEventListener('pointerdown', close, { capture: true })
     return () => window.removeEventListener('pointerdown', close, { capture: true })
   }, [hit, onConsume])
-
-  useEffect(() => cancelPress, [])
 
   // Absolute offsets into the whole page string, so forward-maximum-match can read across a line
   // break. Computed up front rather than with a counter during render: split('\n') discards a
@@ -97,24 +64,19 @@ export function TappableText({
 
   return (
     <>
-      <div
-        className={className}
-        style={{ WebkitTouchCallout: 'none' }}
-        onPointerDown={onPointerDown}
-        onPointerMove={onPointerMove}
-        onPointerUp={cancelPress}
-        onPointerCancel={cancelPress}
-        onPointerLeave={cancelPress}
-        // Android fires contextmenu on a long press; the press is ours.
-        onContextMenu={(e) => e.preventDefault()}
-      >
+      <div className={className}>
         {lines.map((line, li) => (
           <p key={li} className={line.text.trim() ? 'mb-[0.45em]' : 'h-[0.3em]'}>
             {[...line.text].map((ch, ci) => {
               const idx = line.start + ci
               if (!isCjk(ch)) return <span key={idx}>{ch}</span>
               return (
-                <span key={idx} data-idx={idx}>
+                <span
+                  key={idx}
+                  data-idx={idx}
+                  className="cursor-pointer active:opacity-60"
+                  onClick={(e) => tap(e, idx)}
+                >
                   {ch}
                 </span>
               )
