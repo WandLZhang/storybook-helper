@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import type { Page } from '../services/books'
 import { FitText } from './FitText'
@@ -6,6 +6,8 @@ import { TappableText } from './TappableText'
 import { useWakeLock } from '../hooks/useWakeLock'
 
 const SPRING = { type: 'spring' as const, stiffness: 380, damping: 38, mass: 0.8 }
+/** A touch that moves further than this is a swipe or a scroll, never a tap. */
+const TAP_SLOP_PX = 10
 
 export function Reader({
   title,
@@ -23,7 +25,22 @@ export function Reader({
   const startedRight = useRef(true)
   const [showCmn, setShowCmn] = useState(false)
   const [zoom, setZoom] = useState(false)
+  const down = useRef<{ x: number; y: number } | null>(null)
+  const consumed = useRef(false)
   useWakeLock(true)
+
+  // The dictionary calls this when a touch was spent on it (a long-press, or closing a definition),
+  // so the same touch doesn't also turn the page. It resets once the touch ends, wherever it ends.
+  const consumeTouch = useCallback(() => {
+    consumed.current = true
+    const reset = () => {
+      consumed.current = false
+      window.removeEventListener('pointerup', reset)
+      window.removeEventListener('pointercancel', reset)
+    }
+    window.addEventListener('pointerup', reset)
+    window.addEventListener('pointercancel', reset)
+  }, [])
 
   const page = pages[i]
   const go = (next: number) => {
@@ -97,6 +114,21 @@ export function Reader({
           const moved = Math.abs(info.offset.x) > 24 || Math.abs(info.velocity.x) > 250
           if (moved) go(i + (startedRight.current ? 1 : -1))
         }}
+        // A tap follows the same rule as a swipe: left half back, right half forward. Anything that
+        // moved is a swipe or a scroll and is left to the drag above or to the browser.
+        onPointerDown={(e) => {
+          down.current = { x: e.clientX, y: e.clientY }
+        }}
+        onPointerCancel={() => {
+          down.current = null
+        }}
+        onPointerUp={(e) => {
+          const d = down.current
+          down.current = null
+          if (consumed.current || !d) return
+          if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > TAP_SLOP_PX) return
+          go(i + (e.clientX < window.innerWidth / 2 ? -1 : 1))
+        }}
       >
         <AnimatePresence initial={false} custom={dir}>
           <motion.div
@@ -117,6 +149,9 @@ export function Reader({
                 src={page.photoUrl}
                 alt=""
                 onClick={() => setZoom(true)}
+                // Tapping the photo zooms it; keep that touch from also turning the page.
+                onPointerDown={(e) => e.stopPropagation()}
+                onPointerUp={(e) => e.stopPropagation()}
                 className="absolute right-4 top-1 z-10 h-24 w-24 cursor-pointer rounded-xl border border-white/10 object-contain shadow-lg active:scale-95"
               />
             )}
@@ -134,9 +169,9 @@ export function Reader({
                   <div aria-hidden className="pointer-events-none float-right h-[7rem] w-[7.5rem]" />
                 )}
                 {showCmn && page.cmn ? (
-                  <TappableText text={page.cmn} className="zh-cmn text-white" />
+                  <TappableText text={page.cmn} className="zh-cmn text-white" onConsume={consumeTouch} />
                 ) : (
-                  <TappableText text={page.yue} className="zh-yue text-white" />
+                  <TappableText text={page.yue} className="zh-yue text-white" onConsume={consumeTouch} />
                 )}
               </FitText>
             </div>
